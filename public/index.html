@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html>
+  <body>
+    <h3>Mini Invoice Generator</h3>
+
+    <!-- Create Invoice Form -->
+    <div>
+      <h4>Create New Invoice</h4>
+      <div>
+        <label>Customer Name:</label>
+        <input
+          type="text"
+          id="customerName"
+          placeholder="Enter customer name"
+        />
+      </div>
+      <div>
+        <label>Tax Rate (%):</label>
+        <input type="number" id="taxRate" value="16" step="0.01" min="0" />
+      </div>
+      <button id="createInvoice">Create Invoice</button>
+    </div>
+
+    <!-- Add Line Items Form -->
+    <div id="itemsSection" style="display: none; margin-top: 20px">
+      <h4>Add Line Items</h4>
+      <div>
+        <label>Description:</label>
+        <input type="text" id="description" placeholder="Item description" />
+      </div>
+      <div>
+        <label>Quantity:</label>
+        <input type="number" id="quantity" value="1" min="1" />
+      </div>
+      <div>
+        <label>Price:</label>
+        <input type="number" id="price" value="0" step="0.01" min="0" />
+      </div>
+      <button id="addItem">Add Item</button>
+    </div>
+
+    <!-- Invoice Display -->
+    <div id="invoiceDisplay" style="margin-top: 20px"></div>
+
+    <!-- Invoice List -->
+    <div id="invoiceList" style="margin-top: 20px">
+      <h4>All Invoices</h4>
+      <div id="invoices"></div>
+    </div>
+
+    <script>
+      let currentInvoiceId = null;
+
+      // Create Invoice
+      document
+        .getElementById("createInvoice")
+        .addEventListener("click", async () => {
+          const customerName = document.getElementById("customerName").value;
+          const taxRate =
+            parseFloat(document.getElementById("taxRate").value) / 100;
+
+          if (!customerName) {
+            alert("Please enter customer name");
+            return;
+          }
+
+          try {
+            const response = await fetch("/invoices", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ customer: customerName, taxRate }),
+            });
+
+            const invoice = await response.json();
+            currentInvoiceId = invoice.id;
+
+            // Show items section
+            document.getElementById("itemsSection").style.display = "block";
+
+            // Clear form
+            document.getElementById("customerName").value = "";
+
+            displayInvoice(invoice);
+            loadInvoices();
+          } catch (error) {
+            alert("Error creating invoice: " + error.message);
+          }
+        });
+
+      // Add Item
+      document.getElementById("addItem").addEventListener("click", async () => {
+        if (!currentInvoiceId) {
+          alert("Please create an invoice first");
+          return;
+        }
+
+        const description = document.getElementById("description").value;
+        const quantity = parseInt(document.getElementById("quantity").value);
+        const price = parseFloat(document.getElementById("price").value);
+
+        if (!description || quantity < 1 || price < 0) {
+          alert("Please fill all item fields correctly");
+          return;
+        }
+
+        try {
+          const response = await fetch(`/invoices/${currentInvoiceId}/items`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ description, quantity, price }),
+          });
+
+          const invoice = await response.json();
+
+          // Clear item form
+          document.getElementById("description").value = "";
+          document.getElementById("quantity").value = "1";
+          document.getElementById("price").value = "0";
+
+          displayInvoice(invoice);
+          loadInvoices();
+        } catch (error) {
+          alert("Error adding item: " + error.message);
+        }
+      });
+
+      // Display Invoice
+      function displayInvoice(invoice) {
+        const subtotal = invoice.items.reduce(
+          (sum, item) => sum + item.quantity * item.price,
+          0
+        );
+        const tax = subtotal * invoice.taxRate;
+        const total = subtotal + tax;
+
+        const html = `
+          <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 10px;">
+            <h4>Invoice #${invoice.id} - ${invoice.customer}</h4>
+            <p>Status: <strong>${invoice.status}</strong></p>
+            <table style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr>
+                  <th style="border: 1px solid #ccc; padding: 5px;">Description</th>
+                  <th style="border: 1px solid #ccc; padding: 5px;">Quantity</th>
+                  <th style="border: 1px solid #ccc; padding: 5px;">Price</th>
+                  <th style="border: 1px solid #ccc; padding: 5px;">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${invoice.items
+                  .map(
+                    (item) => `
+                  <tr>
+                    <td style="border: 1px solid #ccc; padding: 5px;">${
+                      item.description
+                    }</td>
+                    <td style="border: 1px solid #ccc; padding: 5px;">${
+                      item.quantity
+                    }</td>
+                    <td style="border: 1px solid #ccc; padding: 5px;">$${item.price.toFixed(
+                      2
+                    )}</td>
+                    <td style="border: 1px solid #ccc; padding: 5px;">$${(
+                      item.quantity * item.price
+                    ).toFixed(2)}</td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+            <div style="text-align: right; margin-top: 10px;">
+              <p>Subtotal: $${subtotal.toFixed(2)}</p>
+              <p>Tax (${(invoice.taxRate * 100).toFixed(2)}%): $${tax.toFixed(
+          2
+        )}</p>
+              <p><strong>Total: $${total.toFixed(2)}</strong></p>
+            </div>
+            <button onclick="toggleStatus(${invoice.id}, '${invoice.status}')">
+              Mark as ${invoice.status === "paid" ? "Unpaid" : "Paid"}
+            </button>
+          </div>
+        `;
+
+        document.getElementById("invoiceDisplay").innerHTML = html;
+      }
+
+      // Toggle Invoice Status
+      async function toggleStatus(invoiceId, currentStatus) {
+        const newStatus = currentStatus === "paid" ? "unpaid" : "paid";
+
+        try {
+          const response = await fetch(`/invoices/${invoiceId}/status`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: newStatus }),
+          });
+
+          const invoice = await response.json();
+          displayInvoice(invoice);
+          loadInvoices();
+        } catch (error) {
+          alert("Error updating status: " + error.message);
+        }
+      }
+
+      // Load All Invoices
+      async function loadInvoices() {
+        try {
+          const response = await fetch("/invoices");
+          const invoices = await response.json();
+
+          const html = invoices
+            .map((invoice) => {
+              const subtotal = invoice.items.reduce(
+                (sum, item) => sum + item.quantity * item.price,
+                0
+              );
+              const total = subtotal + subtotal * invoice.taxRate;
+
+              return `
+              <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 10px;">
+                <strong>Invoice #${invoice.id}</strong> - ${invoice.customer} 
+                (${invoice.status}) - Total: $${total.toFixed(2)}
+                <button onclick="viewInvoice(${invoice.id})">View</button>
+              </div>
+            `;
+            })
+            .join("");
+
+          document.getElementById("invoices").innerHTML =
+            html || "<p>No invoices yet</p>";
+        } catch (error) {
+          console.error("Error loading invoices:", error);
+        }
+      }
+
+      // View Invoice
+      async function viewInvoice(invoiceId) {
+        try {
+          const response = await fetch("/invoices");
+          const invoices = await response.json();
+          const invoice = invoices.find((inv) => inv.id === invoiceId);
+
+          if (invoice) {
+            currentInvoiceId = invoice.id;
+            document.getElementById("itemsSection").style.display = "block";
+            displayInvoice(invoice);
+          }
+        } catch (error) {
+          alert("Error viewing invoice: " + error.message);
+        }
+      }
+
+      // Load invoices on page load
+      loadInvoices();
+    </script>
+  </body>
+</html>
